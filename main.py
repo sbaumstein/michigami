@@ -1,144 +1,191 @@
-import time
-import requests
-import pandas as pd
-from bs4 import BeautifulSoup
-from datetime import datetime
-from apscheduler.schedulers.background import BackgroundScheduler
-import subprocess
-from dateutil import parser
+"""Record finished Michigan games in michigami.db and tweet the new ones.
+
+Every run compares ESPN's schedule with the database and adds any finished
+game that is missing, so a run that is late or skipped is caught up by the next.
+
+    python main.py                          # current seasons, tweets new results
+    python main.py --no-tweet               # current seasons, database only
+    python main.py --no-tweet --season 2026 # one season (see README for years)
+"""
+import argparse
+import sqlite3
+import sys
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+import requests
 
-def get_api_data():
+from twitter import michigami_tweet, not_michigami_tweet
 
-    scheduler = BackgroundScheduler()
-    scheduler.remove_all_jobs()
-    current_year = datetime.now().year
-    michigan_football_api = "https://site.web.api.espn.com/apis/site/v2/sports/football/college-football/teams/130"
-    football_response = requests.get(michigan_football_api)
-    next_football_date = ""
-    next_football_link = ""
-    if football_response.status_code == 200:
-        try:
-            data = football_response.json()
-            next_football_date = (data['team']['nextEvent'][0]['competitions'][0]['status']['type']['shortDetail'])
-            next_football_link = (data["team"]["nextEvent"][0]["links"][0]["href"])
-            first_team = (data["team"]["nextEvent"][0]["competitions"][0]["competitors"][0]["team"]["shortDisplayName"])
-            first_value = (data["team"]["nextEvent"][0]["competitions"][0]["competitors"][0]["homeAway"])
-            second_team = (data["team"]["nextEvent"][0]["competitions"][0]["competitors"][1]["team"]["shortDisplayName"])
-            second_value = (data["team"]["nextEvent"][0]["competitions"][0]["competitors"][1]["homeAway"])
+DB_FILE = "michigami.db"
+MICHIGAN_ID = "130"
+EASTERN = ZoneInfo("America/New_York")
+SCHEDULE_URL = "https://site.api.espn.com/apis/site/v2/sports/{path}/teams/" + MICHIGAN_ID + "/schedule"
+SPORTS = {
+    "football": "football/college-football",
+    "basketball": "basketball/mens-college-basketball",
+}
+SEASON_TYPES = (2, 3)  # regular season, postseason
 
-            dt = parse_espn_shortdetail(next_football_date, current_year)
-            dt = dt.replace(tzinfo=ZoneInfo("America/New_York"))
-            now = datetime.now(ZoneInfo("America/New_York"))
-            game_today = dt.date() == now.date()
-            sec_difference = int((dt - now).total_seconds())
+# Only tweet games that started this recently, so catching up on old games
+# never posts a burst of stale tweets.
+TWEET_WINDOW = timedelta(hours=24)
 
-            if game_today and sec_difference < 3600:
-                scheduler.add_job(run_football, 'date', run_date=dt, args=[dt, next_football_link, first_team, first_value, second_team, second_value], misfire_grace_time=300)
-                for job in scheduler.get_jobs():
-                    print(job)
-            else:
-                print(f"No football game this hour (), next game at: ", dt)
-        except Exception as e:
-            print("Error: No football Game Coming Up", e)
-    else:
-        print("Error:", football_response.status_code)
+# ESPN's name -> the name already used in the database
+OPPONENT_NAMES = {
+    "McNeese": "McNeese State",
+    "Miami (OH)": "Miami (Ohio)",
+    "UConn": "Connecticut",
+    "USC": "Southern California",
+}
 
-    michigan_basketball_api = "https://site.web.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/teams/130"
-    basketball_response = requests.get(michigan_basketball_api)
-    next_basketball_date = ""
-    next_basketball_link = ""
-    if basketball_response.status_code == 200:
-        try:
-            data = basketball_response.json()
-            next_basketball_date = (data['team']['nextEvent'][0]['competitions'][0]['status']['type']['shortDetail'])
-            next_basketball_link = (data["team"]["nextEvent"][0]["links"][0]["href"])
-            first_team = (data["team"]["nextEvent"][0]["competitions"][0]["competitors"][0]["team"]["shortDisplayName"])
-            first_value = (data["team"]["nextEvent"][0]["competitions"][0]["competitors"][0]["homeAway"])
-            second_team = (data["team"]["nextEvent"][0]["competitions"][0]["competitors"][1]["team"]["shortDisplayName"])
-            second_value = (data["team"]["nextEvent"][0]["competitions"][0]["competitors"][1]["homeAway"])                
-
-            dt = parse_espn_shortdetail(next_basketball_date, current_year)
-            dt = dt.replace(tzinfo=ZoneInfo("America/New_York"))
-            now = datetime.now(ZoneInfo("America/New_York"))
-            game_today = dt.date() == now.date()
-            sec_difference = int((dt - now).total_seconds())
-            if game_today and sec_difference < 3600:
-                scheduler.add_job(
-                    run_basketball,
-                    'date',
-                    run_date=dt,
-                    args=[dt, next_basketball_link, first_team, first_value, second_team, second_value],
-                    misfire_grace_time=300
-                )
-                for job in scheduler.get_jobs():
-                    print(job)
-            else:
-                print("No basketball game this hour (next game at", dt, ")")
-                
-        except Exception as e:
-            print("Error: No basketball Game Coming Up", e)
-    else:
-        print("Error:", basketball_response.status_code)
-    
-    print("Scheduler started")
-    scheduler.start()
-
-    while scheduler.get_jobs():
-        time.sleep(5)
-
-    print("All jobs completed. Shutting down scheduler.")
-    scheduler.shutdown()
-    print("Scheduler ended")
-    return
+BIG_TEN = {
+    "Illinois", "Indiana", "Iowa", "Maryland", "Michigan State", "Minnesota",
+    "Nebraska", "Northwestern", "Ohio State", "Oregon", "Penn State", "Purdue",
+    "Rutgers", "Southern California", "UCLA", "Washington", "Wisconsin",
+}
 
 
-def run_basketball(dt, link, first_team, first_value, second_team, second_value):
-    subprocess.run(["python3", "basketball.py", str(dt), link, first_team, first_value, second_team, second_value])
-    
-def run_football(dt, link, first_team, first_value, second_team, second_value):
-    subprocess.run(["python3", "football.py", str(dt), link, first_team, first_value, second_team, second_value])
+def current_season(sport, today):
+    """ESPN names a football season by its first year, a basketball one by its last."""
+    if sport == "football":
+        return today.year if today.month >= 7 else today.year - 1
+    return today.year + 1 if today.month >= 7 else today.year
 
-def parse_espn_shortdetail(date_str, current_year):
-    """
-    Parse ESPN shortDetail strings into a datetime, handling many formats:
-      - "3/1 - 7:30 PM EST"          (basketball M/D style)
-      - "11/04 - 7:30 PM EDT"        (zero-padded)
-      - "Sat, March 1 at 7:30 PM"    (football verbose)
-      - "2026-03-01T23:30Z"          (ISO)
-    Raises ValueError for non-schedulable statuses like "In Progress", "Final", "TBD".
-    """
-    NON_DATE_STATUSES = {
-        "in progress", "final", "tbd", "postponed",
-        "cancelled", "canceled", "halftime", "end of period",
+
+def event_type(sport, competition):
+    """Describe the game in the wording the database already uses."""
+    headline = " ".join(n.get("headline", "") for n in competition.get("notes", []))
+    lower = headline.lower()
+    if sport == "basketball":
+        if "ncaa" in lower or "men's basketball championship" in lower:
+            return "NCAA Tourney"
+        if "big ten" in lower and "tournament" in lower:
+            return "Big Ten Tourney"
+        return "Regular Season"
+    if "big ten" in lower and "championship" in lower:
+        return "Big Ten Championship"
+    if "bowl" in lower or "playoff" in lower:
+        return headline
+    return "Regular Season Game"
+
+
+def parse_game(sport, event):
+    """Turn one ESPN event into a game, or None if it has not finished."""
+    competition = event["competitions"][0]
+    status = competition["status"]["type"]
+    # Postponed and canceled games are also "completed" on some feeds.
+    if not status.get("completed") or status.get("name") not in ("STATUS_FINAL", "STATUS_FULL_TIME"):
+        return None
+
+    michigan = opponent = None
+    for team in competition["competitors"]:
+        if str(team["team"]["id"]) == MICHIGAN_ID:
+            michigan = team
+        else:
+            opponent = team
+
+    name = opponent["team"].get("location") or opponent["team"]["displayName"]
+    name = OPPONENT_NAMES.get(name, name)
+    kind = event_type(sport, competition)
+    regular = kind.startswith("Regular Season")
+    start = datetime.fromisoformat(event["date"].replace("Z", "+00:00"))
+    return {
+        "start": start,
+        "date": start.astimezone(EASTERN).date().isoformat(),
+        "michigan_score": int(michigan["score"]["value"]),
+        "opponent_score": int(opponent["score"]["value"]),
+        "opponent_name": name,
+        "event_type": kind,
+        "conference_game": "Yes" if regular and name in BIG_TEN else "No",
     }
-    clean = date_str.strip()
-    if clean.lower() in NON_DATE_STATUSES:
-        raise ValueError(f"Game status, not a schedulable time: {clean!r}")
 
-    # Strategy 1: "M/D - H:MM AM/PM [TZ]" — replace " - " with space, prepend year
-    if " - " in clean:
-        date_part, time_part = clean.split(" - ", 1)
-        time_tokens = time_part.strip().split()
-        clean_time = " ".join(time_tokens[:2])  # keep "H:MM AM/PM", drop TZ abbreviation
-        try:
-            return parser.parse(f"{current_year}/{date_part} {clean_time}")
-        except Exception:
-            pass
 
-    # Strategy 2: direct parse (ISO strings, verbose football formats)
-    try:
-        return parser.parse(clean)
-    except Exception:
-        pass
+def fetch_games(sport, season):
+    """All finished Michigan games in a season, oldest first."""
+    games = {}
+    for season_type in SEASON_TYPES:
+        response = requests.get(
+            SCHEDULE_URL.format(path=SPORTS[sport]),
+            params={"season": season, "seasontype": season_type},
+            timeout=30,
+        )
+        response.raise_for_status()
+        for event in response.json().get("events", []):
+            game = parse_game(sport, event)
+            if game:
+                games[event["id"]] = game
+    return sorted(games.values(), key=lambda game: game["start"])
 
-    # Strategy 3: fuzzy parse with year prepended (catches remaining edge cases)
-    return parser.parse(f"{current_year} {clean}", fuzzy=True)
-    
+
+def add_game(connection, sport, game):
+    """Insert a game. Returns False if that date is already recorded."""
+    cursor = connection.execute(
+        f"""
+        INSERT OR IGNORE INTO {sport}
+            (MichiganScore, OpponentScore, OpponentName, EventType, ConferenceGame, GameDate)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (
+            game["michigan_score"], game["opponent_score"], game["opponent_name"],
+            game["event_type"], game["conference_game"], game["date"],
+        ),
+    )
+    connection.commit()
+    return cursor.rowcount == 1
+
+
+def tweet_game(connection, sport, game):
+    score = (game["michigan_score"], game["opponent_score"])
+    times, earliest, most_recent = connection.execute(
+        f"""
+        SELECT COUNT(*), MIN(GameDate), MAX(GameDate) FROM {sport}
+        WHERE MichiganScore = ? AND OpponentScore = ? AND GameDate < ?
+        """,
+        (*score, game["date"]),
+    ).fetchone()
+    if times == 0:
+        unique = connection.execute(
+            f"SELECT COUNT(*) FROM (SELECT DISTINCT MichiganScore, OpponentScore FROM {sport})"
+        ).fetchone()[0]
+        michigami_tweet(*score, game["opponent_name"], unique, sport)
+    else:
+        not_michigami_tweet(*score, game["opponent_name"], times, most_recent, earliest, sport)
+
+
+def sync(connection, sport, season, tweet):
+    added = 0
+    for game in fetch_games(sport, season):
+        if not add_game(connection, sport, game):
+            continue
+        added += 1
+        print(f"Added {sport} {game['date']}: Michigan {game['michigan_score']}, "
+              f"{game['opponent_name']} {game['opponent_score']} ({game['event_type']})")
+        if tweet and datetime.now(timezone.utc) - game["start"] < TWEET_WINDOW:
+            tweet_game(connection, sport, game)
+    print(f"{sport} {season}: {added} new game(s)")
+
 
 def main():
-    get_api_data()
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--no-tweet", action="store_true", help="only update the database")
+    parser.add_argument("--season", type=int, help="ESPN season year (default: the current season)")
+    parser.add_argument("--sport", choices=SPORTS, help="only this sport (default: both)")
+    args = parser.parse_args()
+
+    today = datetime.now(EASTERN).date()
+    failed = False
+    connection = sqlite3.connect(DB_FILE)
+    for sport in [args.sport] if args.sport else SPORTS:
+        try:
+            sync(connection, sport, args.season or current_season(sport, today), not args.no_tweet)
+        except Exception as error:
+            # Still do the other sport, but fail the run so GitHub reports it.
+            print(f"Error updating {sport}: {error!r}")
+            failed = True
+    connection.close()
+    return 1 if failed else 0
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

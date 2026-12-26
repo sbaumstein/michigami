@@ -2,15 +2,21 @@ name: Michigami Daily Runner
 
 on:
   schedule:
-    # Every 30 minutes from 11 AM to 10 PM ET (15:00-02:00 UTC)
-    - cron: "0,30 15-23 * * *"  # 11 AM to 7 PM ET
-    - cron: "0,30 0-2 * * *"    # 8 PM to 10 PM ET
+    # Every 15 minutes, noon to 4 AM ET, during the football and basketball
+    # seasons (August to April). Each run takes seconds.
+    - cron: "7,22,37,52 0-8,16-23 * 1-4,8-12 *"
   workflow_dispatch:  # manual trigger
+
+permissions:
+  contents: write  # to save the updated database
+
+concurrency:
+  group: michigami
 
 jobs:
   run-michigami:
     runs-on: ubuntu-latest
-    timeout-minutes: 360  # 6 hours max runtime
+    timeout-minutes: 10
 
     steps:
       - name: Checkout repository
@@ -27,5 +33,19 @@ jobs:
           pip install -r requirements.txt
 
       - name: Run Michigami
+        env:
+          API_KEY: ${{ secrets.API_KEY }}
+          API_SECRET: ${{ secrets.API_SECRET }}
+          ACCESS_TOKEN: ${{ secrets.ACCESS_TOKEN }}
+          ACCESS_TOKEN_SECRET: ${{ secrets.ACCESS_TOKEN_SECRET }}
+        run: python main.py
+
+      - name: Save the database
+        if: always()  # keep new games even if a tweet failed
         run: |
-          python main.py
+          if ! git diff --quiet -- michigami.db; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Add new game results" -- michigami.db
+            git push
+          fi

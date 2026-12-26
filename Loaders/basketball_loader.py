@@ -99,7 +99,7 @@ def load_db(db_file, year_data):
                     int(game_data['opponent_score']),
                     game_data['opponent_name'],
                     game_data['event_type'],
-                    "Yes" if game_data.get('conference_game') else "No",
+                    "Yes" if game_data.get('conference') else "No",
                     game_date
                 ))
             except sqlite3.IntegrityError:
