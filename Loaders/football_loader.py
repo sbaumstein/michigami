@@ -1,3 +1,4 @@
+import csv
 import sqlite3
 from bs4 import BeautifulSoup
 import requests
@@ -321,6 +322,21 @@ def scrape_historical():
         
     return year_data
 
+def early_games():
+    """Games from 1879-1891, which the scraped page does not cover."""
+    games = {}
+    with open('Loaders/michigan_football_early.csv', encoding='utf-8') as file:
+        for row in csv.DictReader(file):
+            games[(row['Date'], row['Opponent Name'])] = {
+                'opponent_name': row['Opponent Name'],
+                'conference_game': False,
+                'date': row['Date'],
+                'michigan_score': row['Michigan Score'],
+                'opponent_score': row['Opponent Score'],
+                'event_type': 'Regular Season Game',
+            }
+    return games
+
 def load_db(db_file, year_data):
     """Loads the scraped year_data into the football table in the SQLite database."""
 
@@ -357,6 +373,7 @@ def main():
     db_file = "michigami.db"
     print("Scraping Michigan football data...")
     year_data = scrape_historical()
+    year_data['1879-1891'] = early_games()
     load_db(db_file, year_data)
     print("All data loaded successfully.")
     
