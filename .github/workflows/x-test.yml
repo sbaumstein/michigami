@@ -1,0 +1,53 @@
+name: X account test (temporary)
+on:
+  push:
+    branches: [claude/project-thread-mtwh1g]
+    paths: [.github/workflows/x-test.yml]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -q -r requirements.txt
+      - name: Update scores without tweeting
+        run: python main.py --no-tweet
+      - name: Sign in and send one DM
+        if: always()
+        env:
+          API_KEY: ${{ secrets.API_KEY }}
+          API_SECRET: ${{ secrets.API_SECRET }}
+          ACCESS_TOKEN: ${{ secrets.ACCESS_TOKEN }}
+          ACCESS_TOKEN_SECRET: ${{ secrets.ACCESS_TOKEN_SECRET }}
+        run: |
+          python - <<'PY'
+          import os, sys, tweepy
+          names = ["API_KEY", "API_SECRET", "ACCESS_TOKEN", "ACCESS_TOKEN_SECRET"]
+          missing = [n for n in names if not os.environ.get(n)]
+          if missing:
+              sys.exit(f"Missing secrets: {missing}")
+          from twitter import get_client
+          client = get_client()
+          def step(label, call):
+              try:
+                  result = call()
+                  print(label, "OK")
+                  return result
+              except tweepy.HTTPException as e:
+                  print(label, "FAILED", e.response.status_code, e)
+                  print("access level:", e.response.headers.get("x-access-level"))
+                  sys.exit(1)
+          me = step("sign in", lambda: client.get_me(user_auth=True))
+          print("signed in as", me.data.username)
+          if me.data.username.lower() != "umichigami":
+              sys.exit("Wrong account, not sending")
+          user = step("look up recipient", lambda: client.get_user(username="s_baumstein", user_auth=True))
+          step("send DM", lambda: client.create_direct_message(
+              participant_id=user.data.id,
+              text="Test from Michigami: the new X keys work. Go Blue!", user_auth=True))
+          PY
