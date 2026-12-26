@@ -14,20 +14,13 @@ def get_client():
     )
 
 
-# Losing by at least this many points counts as a blowout.
-BLOWOUT_MARGIN = {"football": 17, "basketball": 20}
-
-
 def michigami_text(mich_score, opp_score, opp_name, num_michigami, sport):
     score_line = f"UMICH {mich_score} - {opp_score} {opp_name}"
 
     if mich_score > opp_score:
         return f"{score_line} \nFinal! Michigan gets the win! \n \nThat's Michigami! There have been {num_michigami} unique scores in Michigan {sport} history! \nGO BLUE!"
 
-    if opp_score - mich_score >= BLOWOUT_MARGIN[sport]:
-        return f"{score_line} \nEmbarrassing. And it's a Michigami. \n \nUnique {sport} score #{num_michigami}. \ngo blue, i guess."
-
-    return f"{score_line} \nUgh. That's a Michigami. \n \nUnique {sport} score #{num_michigami}. \ngo blue."
+    return f"{score_line} \nUgh. That's a Michigami. \n \nUnique {sport} score #{num_michigami}. \ngo blue, i guess."
 
 
 def michigami_tweet(mich_score, opp_score, opp_name, num_michigami, sport):
