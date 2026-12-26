@@ -20,7 +20,7 @@ def michigami_text(mich_score, opp_score, opp_name, num_michigami, sport):
     if mich_score > opp_score:
         return f"{score_line} \nFinal! Michigan gets the win! \n \nThat's Michigami! There have been {num_michigami} unique scores in Michigan {sport} history! \nGO BLUE!"
 
-    return f"{score_line} \nUgh. That's a Michigami. \n \nUnique {sport} score #{num_michigami}. \ngo blue, i guess."
+    return f"{score_line}\nMichigami.\n\nUnique {sport} score #{num_michigami}."
 
 
 def michigami_tweet(mich_score, opp_score, opp_name, num_michigami, sport):
