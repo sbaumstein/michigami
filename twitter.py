@@ -20,7 +20,7 @@ def michigami_text(mich_score, opp_score, opp_name, num_michigami, sport):
     if mich_score > opp_score:
         return f"{score_line} \nFinal! Michigan gets the win! \n \nThat's Michigami! There have been {num_michigami} unique scores in Michigan {sport} history! \nGO BLUE!"
 
-    return f"{score_line}\nMichigami.\n\nUnique {sport} score #{num_michigami}."
+    return f"{score_line}\nFinal.\n\nMichigami. Unique {sport} score #{num_michigami}."
 
 
 def michigami_tweet(mich_score, opp_score, opp_name, num_michigami, sport):
@@ -39,10 +39,7 @@ def not_michigami_tweet(mich_score, opp_score, opp_name, num_times, most_recent,
             tweet_text = f"UMICH {mich_score} - {opp_score} {opp_name} \nFinal! Michigan gets the win! \n \nNo Michigami. That {sport} score has happened {num_times} times before, most recently on {most_recent}, and for the first time ever on {earliest}. GO BLUE!"
     
     else:
-        if num_times == 1:
-            tweet_text = f"UMICH {mich_score} - {opp_score} {opp_name} \nFinal. \n \nNo Michigami. That {sport} score has happened {num_times} time before, most recently on {most_recent}. go blue."
-        else:
-            tweet_text = f"UMICH {mich_score} - {opp_score} {opp_name} \nFinal. \n \nNo Michigami. That {sport} score has happened {num_times} times before, most recently on {most_recent}, and for the first time ever on {earliest}. go blue."
+        tweet_text = f"UMICH {mich_score} - {opp_score} {opp_name}\nFinal.\n\nNo Michigami."
 
     response = client.create_tweet(text=tweet_text)
     print("Tweet posted successfully:", response)
