@@ -304,14 +304,17 @@ def scrape_historical():
             opponent_name = cleaned_name
 
             game_stats['date'] = values[0].text
-            game_stats['date'] = game_stats['date'] + f"/{season}"
+            # January bowl games belong to the season that started the year before
+            year_played = int(season) + 1 if game_stats['date'].startswith(('1/', '01/')) else int(season)
+            game_stats['date'] = game_stats['date'] + f"/{year_played}"
             game_stats['michigan_score'] = values[4].text
             game_stats['opponent_score'] = values[5].text
             game_stats['event_type'] = 'Regular Season Game'
             if len(values) > 7:
                 game_stats['event_type'] = values[7].text
 
-            game_data[opponent_name] = game_stats
+            # keep both games when Michigan played a team twice in a season
+            game_data[(game_stats['date'], opponent_name)] = game_stats
 
         year_data[season] = game_data
 
@@ -327,7 +330,7 @@ def load_db(db_file, year_data):
     # Insert each game's data into the database
     for season, games in year_data.items():
         print(season)
-        for opponent_name, game_stats in games.items():
+        for game_stats in games.values():
             game_date = datetime.strptime(game_stats['date'], "%m/%d/%Y").date()
             try:
                 cursor.execute("""
