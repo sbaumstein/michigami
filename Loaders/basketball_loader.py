@@ -37,8 +37,8 @@ def scrape_historical(old_data):
     event_types["CTOURN"] = "Big Ten Tourney"
     event_types["NCAA"] = "NCAA Tourney"
     event_types["NIT"] = "NIT Tourney"
-    # scraping basketball data from 1950-2025
-    for i in range(1950, 2026):
+    # scraping basketball data from 1951-2025 (the CSV covers up to 1949-50)
+    for i in range(1951, 2026):
         url = f'https://www.sports-reference.com/cbb/schools/michigan/men/{i}-schedule.html'
         res = requests.get(url)
         time.sleep(randint(3, 12))

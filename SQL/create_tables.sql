@@ -5,7 +5,7 @@ CREATE TABLE football (
     EventType VARCHAR(256) NOT NULL,
     ConferenceGame VARCHAR(256) NOT NULL,
     GameDate DATETIME NOT NULL,
-    PRIMARY KEY(GameDate)
+    PRIMARY KEY(GameDate, OpponentName)
 );
 
 CREATE TABLE basketball (
@@ -15,6 +15,6 @@ CREATE TABLE basketball (
     EventType VARCHAR(256) NOT NULL,
     ConferenceGame VARCHAR(256) NOT NULL,
     GameDate DATETIME NOT NULL,
-    PRIMARY KEY(GameDate)
+    PRIMARY KEY(GameDate, OpponentName)
 );
 

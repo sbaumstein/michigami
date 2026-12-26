@@ -120,9 +120,12 @@ def fetch_games(sport, season):
 
 def add_game(connection, sport, game):
     """Insert a game. Returns False if that date is already recorded."""
-    cursor = connection.execute(
+    # Matching on the date alone means a renamed opponent is not added twice.
+    if connection.execute(f"SELECT 1 FROM {sport} WHERE GameDate = ?", (game["date"],)).fetchone():
+        return False
+    connection.execute(
         f"""
-        INSERT OR IGNORE INTO {sport}
+        INSERT INTO {sport}
             (MichiganScore, OpponentScore, OpponentName, EventType, ConferenceGame, GameDate)
         VALUES (?, ?, ?, ?, ?, ?)
         """,
@@ -132,7 +135,7 @@ def add_game(connection, sport, game):
         ),
     )
     connection.commit()
-    return cursor.rowcount == 1
+    return True
 
 
 def tweet_game(connection, sport, game):
