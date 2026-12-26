@@ -25,9 +25,9 @@ def michigami_text(mich_score, opp_score, opp_name, num_michigami, sport):
         return f"{score_line} \nFinal! Michigan gets the win! \n \nThat's Michigami! There have been {num_michigami} unique scores in Michigan {sport} history! \nGO BLUE!"
 
     if opp_score - mich_score >= BLOWOUT_MARGIN[sport]:
-        return f"{score_line} \nFinal. Absolutely embarrassing. \n \nWe got blown out AND it's a Michigami. Michigan {sport} has {num_michigami} unique scores in its history, and I wish this wasn't one of them. \ngo blue, i guess."
+        return f"{score_line} \nEmbarrassing. And it's a Michigami. \n \nUnique {sport} score #{num_michigami}. \ngo blue, i guess."
 
-    return f"{score_line} \nFinal. Ugh. This one hurts. \n \nOf course it's a Michigami. We found a brand new way to lose. There have been {num_michigami} unique scores in Michigan {sport} history, and I already hate this one. \ngo blue."
+    return f"{score_line} \nUgh. That's a Michigami. \n \nUnique {sport} score #{num_michigami}. \ngo blue."
 
 
 def michigami_tweet(mich_score, opp_score, opp_name, num_michigami, sport):
