@@ -3,13 +3,14 @@ name: Michigami Daily Runner
 on:
   schedule:
     # Every 15 minutes, 7 AM to 4 AM ET, during the football and basketball
-    # seasons (August to April). GitHub often starts these hours apart, so a run
-    # that finds a game on now stays on until the game ends.
+    # seasons (August to April). GitHub often starts these many hours apart, so
+    # a run that finds a game coming up in the next 12 hours stays on for it.
     - cron: "11,26,41,56 0-8,12-23 * 1-4,8-12 *"
   workflow_dispatch:  # manual trigger
 
 permissions:
   contents: write  # to save the updated database
+  actions: write   # to start the next run while waiting for a game
 
 concurrency:
   group: michigami
@@ -38,6 +39,7 @@ jobs:
           pip install -r requirements.txt
 
       - name: Run Michigami
+        id: bot
         env:
           API_KEY: ${{ secrets.API_KEY }}
           API_SECRET: ${{ secrets.API_SECRET }}
@@ -55,3 +57,10 @@ jobs:
             git pull --rebase  # in case something was merged during the game
             git push
           fi
+
+      # A job can only last 6 hours, so a long wait is passed on to a new run.
+      - name: Start the next run
+        if: steps.bot.outputs.run_again == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run michigami.yml --ref "${{ github.ref_name }}"
