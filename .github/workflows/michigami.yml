@@ -2,9 +2,10 @@ name: Michigami Daily Runner
 
 on:
   schedule:
-    # Every 15 minutes, noon to 4 AM ET, during the football and basketball
-    # seasons (August to April). Each run takes seconds.
-    - cron: "11,26,41,56 0-8,16-23 * 1-4,8-12 *"
+    # Every 15 minutes, 7 AM to 4 AM ET, during the football and basketball
+    # seasons (August to April). GitHub often starts these hours apart, so a run
+    # that finds a game on now stays on until the game ends.
+    - cron: "11,26,41,56 0-8,12-23 * 1-4,8-12 *"
   workflow_dispatch:  # manual trigger
 
 permissions:
@@ -16,11 +17,15 @@ concurrency:
 jobs:
   run-michigami:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 350  # longer than WATCH_LIMIT in main.py
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          # A run can wait behind one that is watching a game. Start from the
+          # latest database, or it would add and tweet the same game again.
+          ref: ${{ github.ref_name }}
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -38,7 +43,7 @@ jobs:
           API_SECRET: ${{ secrets.API_SECRET }}
           ACCESS_TOKEN: ${{ secrets.ACCESS_TOKEN }}
           ACCESS_TOKEN_SECRET: ${{ secrets.ACCESS_TOKEN_SECRET }}
-        run: python main.py
+        run: python -u main.py --watch
 
       - name: Save the database
         if: always()  # keep new games even if a tweet failed
@@ -47,5 +52,6 @@ jobs:
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git commit -m "Add new game results" -- michigami.db
+            git pull --rebase  # in case something was merged during the game
             git push
           fi
