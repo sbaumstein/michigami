@@ -6,9 +6,10 @@ game that is missing, so a run that is late or skipped is caught up by the next.
     python main.py                          # current seasons, tweets new results
     python main.py --no-tweet               # current seasons, database only
     python main.py --no-tweet --season 2026 # one season (see README for years)
-    python main.py --watch                  # also stay on until a game on now ends
+    python main.py --watch                  # also stay on for a game that is coming up
 """
 import argparse
+import os
 import sqlite3
 import sys
 import time
@@ -33,12 +34,14 @@ SEASON_TYPES = (2, 3)  # regular season, postseason
 # never posts a burst of stale tweets.
 TWEET_WINDOW = timedelta(hours=24)
 
-# GitHub can start scheduled runs hours apart, so with --watch a run that finds
-# a game on now, or soon enough to finish in time, checks it until it is final.
-# WATCH_LIMIT must stay below the workflow's timeout-minutes.
-WATCH_LIMIT = timedelta(hours=5, minutes=30)
+# GitHub can leave more than 11 hours between scheduled runs, so with --watch a
+# run that finds a game on now, or coming up this soon, stays on until it is final.
+LOOK_AHEAD = timedelta(hours=12)
 WATCH_INTERVAL = timedelta(minutes=3)
-GAME_LENGTH = {"football": timedelta(hours=4), "basketball": timedelta(hours=2, minutes=30)}
+# GitHub stops a job after 6 hours. A run that reaches this limit asks the
+# workflow to start another one. Must stay below the workflow's timeout-minutes.
+WATCH_LIMIT = timedelta(hours=5, minutes=30)
+ESPN_TRIES = 5
 LONGEST_GAME = timedelta(hours=8)  # stop believing a game is still on after this
 
 # ESPN's name -> the name already used in the database
@@ -136,18 +139,15 @@ def finished_games(sport, events):
     return sorted((game for game in games if game), key=lambda game: game["start"])
 
 
-def worth_watching(sport, events, now, deadline):
-    """Is a game on now, or starting soon enough to end before the deadline?"""
+def worth_watching(events, now):
+    """Is a game on now or coming up soon?"""
     for event in events:
         status = event["competitions"][0]["status"]["type"]
         start = datetime.fromisoformat(event["date"].replace("Z", "+00:00"))
-        if status.get("state") == "in":
-            if now - start < LONGEST_GAME:
-                return True
         # timeValid is false while the start time is still to be announced.
-        elif status.get("name") == "STATUS_SCHEDULED" and event.get("timeValid", True):
-            if now - start < LONGEST_GAME and start + GAME_LENGTH[sport] < deadline:
-                return True
+        scheduled = status.get("name") == "STATUS_SCHEDULED" and event.get("timeValid", True)
+        if (status.get("state") == "in" or scheduled) and -LOOK_AHEAD < now - start < LONGEST_GAME:
+            return True
     return False
 
 
@@ -203,29 +203,47 @@ def sync(connection, sport, events, tweet):
     return added
 
 
-def watch(connection, sports, today, tweet):
-    """Check games that are on now, or about to be, until one of them is final."""
+def watch(connection, sports, tweet):
+    """Record results, staying on while a game is on or coming up.
+
+    Returns True if another run should take over, because a game is still to be
+    watched when this one has to stop.
+    """
     deadline = datetime.now(timezone.utc) + WATCH_LIMIT
+    expecting = dict.fromkeys(sports, False)
+    failures = dict.fromkeys(sports, 0)
     while True:
-        waiting = False
+        added = 0
         for sport in sports:
             try:
-                events = fetch_events(sport, current_season(sport, today))
+                events = fetch_events(sport, current_season(sport, datetime.now(EASTERN).date()))
             except (requests.RequestException, ValueError) as error:
-                print(f"ESPN did not answer for {sport}, trying again: {error!r}")
-                waiting = True
+                failures[sport] += 1
+                print(f"ESPN did not answer for {sport}: {error!r}")
+                # Keep trying during a game; otherwise fail so GitHub reports it.
+                if failures[sport] >= ESPN_TRIES and not any(expecting.values()):
+                    raise
                 continue
-            # Stop at the first new result so the workflow saves it right away.
-            if sync(connection, sport, events, tweet):
-                return
-            waiting = waiting or worth_watching(sport, events, datetime.now(timezone.utc), deadline)
-        if not waiting:
-            print("No game to watch")
-            return
+            failures[sport] = 0
+            added += sync(connection, sport, events, tweet)
+            expecting[sport] = worth_watching(events, datetime.now(timezone.utc))
+        # Stop after a new result so the workflow saves it right away.
+        if added:
+            return any(expecting.values())
+        if not any(expecting.values()) and not any(failures.values()):
+            print("No new games, and none coming up soon")
+            return False
         if datetime.now(timezone.utc) + WATCH_INTERVAL > deadline:
-            print("Watched as long as one run can; the next run will catch up")
-            return
+            return any(expecting.values())
         time.sleep(WATCH_INTERVAL.total_seconds())
+
+
+def request_another_run():
+    """Tell the workflow, through GitHub's output file, to start the next run."""
+    print("A game is still to come, so another run takes over")
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a") as file:
+            file.write("run_again=true\n")
 
 
 def main():
@@ -233,33 +251,32 @@ def main():
     parser.add_argument("--no-tweet", action="store_true", help="only update the database")
     parser.add_argument("--season", type=int, help="ESPN season year (default: the current season)")
     parser.add_argument("--sport", choices=SPORTS, help="only this sport (default: both)")
-    parser.add_argument("--watch", action="store_true", help="stay on until a game on now has ended")
+    parser.add_argument("--watch", action="store_true", help="stay on for a game that is on or coming up")
     args = parser.parse_args()
     if args.watch and args.season:
         parser.error("--watch only works with the current season")
 
     today = datetime.now(EASTERN).date()
     failed = False
-    added = 0
     sports = [args.sport] if args.sport else list(SPORTS)
     connection = sqlite3.connect(DB_FILE)
-    for sport in sports:
-        season = args.season or current_season(sport, today)
+    if args.watch:
         try:
-            new = sync(connection, sport, fetch_events(sport, season), not args.no_tweet)
-            print(f"{sport} {season}: {new} new game(s)")
-            added += new
-        except Exception as error:
-            # Still do the other sport, but fail the run so GitHub reports it.
-            print(f"Error updating {sport}: {error!r}")
-            failed = True
-    # Anything new or wrong is saved or reported now, not after hours of watching.
-    if args.watch and not added and not failed:
-        try:
-            watch(connection, sports, today, not args.no_tweet)
+            if watch(connection, sports, not args.no_tweet):
+                request_another_run()
         except Exception as error:
             print(f"Error while watching: {error!r}")
             failed = True
+    else:
+        for sport in sports:
+            season = args.season or current_season(sport, today)
+            try:
+                added = sync(connection, sport, fetch_events(sport, season), not args.no_tweet)
+                print(f"{sport} {season}: {added} new game(s)")
+            except Exception as error:
+                # Still do the other sport, but fail the run so GitHub reports it.
+                print(f"Error updating {sport}: {error!r}")
+                failed = True
     connection.close()
     return 1 if failed else 0
 

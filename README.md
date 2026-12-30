@@ -5,8 +5,8 @@ Tweets whether each Michigan football and basketball final score has ever happen
 `main.py` compares ESPN's schedule with `michigami.db`, adds finished games that are
 missing, and tweets the ones played in the last 24 hours. GitHub Actions runs it from
 August to April and commits the updated database. GitHub often starts scheduled runs
-hours apart, so a run that finds a game on now, or about to start, stays on until the
-game ends. A game that falls between two runs is tweeted by the next one.
+many hours apart, so a run that finds a game coming up in the next 12 hours stays on until
+the game ends, handing over to a new run when it nears GitHub's 6-hour limit.
 
 ## GitHub setup
 - Under Settings > Secrets and variables > Actions, add `API_KEY`, `API_SECRET`,
